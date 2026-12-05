@@ -3,8 +3,8 @@ import random
 import sqlite3
 import threading
 import time
-from flask import Flask, render_template, request
-from flask_socketio import SocketIO, emit
+import asyncio
+from flask import Flask, render_template, request, jsonify
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, filters, ContextTypes
 
@@ -35,9 +35,15 @@ def update_balance(user_id, amount):
     conn.commit()
 
 app = Flask(__name__)
-socketio = SocketIO(app, cors_allowed_origins="*")
 
-game_state = {"status": "WAITING", "players": {}, "taken_cards": {}, "called_numbers": [], "countdown": 20}
+game_state = {
+    "status": "WAITING",
+    "players": {},
+    "taken_cards": {},
+    "called_numbers": [],
+    "countdown": 20,
+    "winner_info": None
+}
 
 def generate_bingo_card(card_num):
     random.seed(card_num)
@@ -57,18 +63,24 @@ def check_bingo_win(grid, called):
         return True
     return False
 
+def reset_game():
+    game_state.update({
+        "status": "WAITING",
+        "players": {},
+        "taken_cards": {},
+        "called_numbers": [],
+        "countdown": 20,
+        "winner_info": None
+    })
+
 def game_loop():
     while True:
         if game_state["status"] == "WAITING":
             if len(game_state["players"]) >= 2:
                 game_state["countdown"] -= 1
-                socketio.emit("timer", {"countdown": game_state["countdown"]})
                 if game_state["countdown"] <= 0:
                     game_state["status"] = "PLAYING"
                     game_state["called_numbers"] = []
-                    total_pot = len(game_state["players"]) * BET_AMOUNT
-                    derash = total_pot * (1 - COMMISSION_RATE)
-                    socketio.emit("game_started", {"derash": derash})
             else:
                 game_state["countdown"] = 20
             time.sleep(1)
@@ -79,12 +91,10 @@ def game_loop():
                 continue
             num = random.choice(available)
             game_state["called_numbers"].append(num)
-            socketio.emit("number_called", {"number": num})
             time.sleep(3)
-
-def reset_game():
-    game_state.update({"status": "WAITING", "players": {}, "taken_cards": {}, "called_numbers": [], "countdown": 20})
-    socketio.emit("game_reset", {})
+        elif game_state["status"] == "GAME_OVER":
+            time.sleep(5)
+            reset_game()
 
 @app.route("/")
 def index():
@@ -93,31 +103,60 @@ def index():
     balance = user[1] if user else 0.0
     return render_template("index.html", user_id=user_id, balance=balance, bet=BET_AMOUNT)
 
-@socketio.on("select_card")
-def handle_select_card(data):
-    user_id, card_num = int(data["user_id"]), int(data["card_num"])
+@app.route("/api/state")
+def api_state():
+    user_id = request.args.get("user_id", 0, type=int)
+    user = get_user(user_id)
+    total_pot = len(game_state["players"]) * BET_AMOUNT
+    derash = total_pot * (1 - COMMISSION_RATE)
+    my_player = game_state["players"].get(user_id)
+    return jsonify({
+        "status": game_state["status"],
+        "countdown": game_state["countdown"],
+        "taken_cards": list(game_state["taken_cards"].keys()),
+        "called_numbers": game_state["called_numbers"],
+        "derash": derash,
+        "balance": user[1] if user else 0.0,
+        "my_card": my_player,
+        "winner_info": game_state["winner_info"]
+    })
+
+@app.route("/api/select_card", methods=["POST"])
+def api_select_card():
+    data = request.json
+    user_id = int(data.get("user_id", 0))
+    card_num = int(data.get("card_num", 0))
+
     if game_state["status"] != "WAITING":
-        return emit("error_msg", {"msg": "ጨዋታ ተጀምሯል! ቀጣይ ዙር ይጠብቁ።"})
+        return jsonify({"ok": False, "msg": "ጨዋታ ተጀምሯል! ቀጣይ ዙር ይጠብቁ።"})
     if card_num in game_state["taken_cards"]:
-        return emit("error_msg", {"msg": "ይህ ካርቴላ ተይዟል! ሌላ ይምረጡ።"})
+        return jsonify({"ok": False, "msg": "ይህ ካርቴላ ተይዟል! ሌላ ይምረጡ።"})
     if user_id in game_state["players"]:
-        return emit("error_msg", {"msg": "ቀድመው ካርቴላ መርጠዋል!"})
+        return jsonify({"ok": False, "msg": "ቀድመው ካርቴላ መርጠዋል!"})
+
     user = get_user(user_id)
     if not user or user[1] < BET_AMOUNT:
-        return emit("error_msg", {"msg": "በቂ ቀሪ ሂሳብ የለዎትም! እባክዎ ቦቱ ላይ Deposit ያድርጉ።"})
+        return jsonify({"ok": False, "msg": "በቂ ቀሪ ሂሳብ የለዎትም! እባክዎ ቦቱ ላይ Deposit ያድርጉ።"})
 
     update_balance(user_id, -BET_AMOUNT)
     grid = generate_bingo_card(card_num)
     game_state["players"][user_id] = {"card_num": card_num, "grid": grid}
     game_state["taken_cards"][card_num] = user_id
-    emit("card_confirmed", {"card_num": card_num, "grid": grid, "new_balance": user[1] - BET_AMOUNT})
-    socketio.emit("taken_cards_update", {"taken": list(game_state["taken_cards"].keys())})
 
-@socketio.on("claim_bingo")
-def handle_claim_bingo(data):
-    user_id = int(data["user_id"])
+    return jsonify({
+        "ok": True,
+        "card_num": card_num,
+        "grid": grid,
+        "new_balance": user[1] - BET_AMOUNT
+    })
+
+@app.route("/api/claim_bingo", methods=["POST"])
+def api_claim_bingo():
+    data = request.json
+    user_id = int(data.get("user_id", 0))
     if game_state["status"] != "PLAYING" or user_id not in game_state["players"]:
-        return
+        return jsonify({"ok": False, "msg": "ጨዋታው ገና አልተጀመረም ወይም ካርቴላ አልመረጡም!"})
+
     player = game_state["players"][user_id]
     if check_bingo_win(player["grid"], game_state["called_numbers"]):
         total_pot = len(game_state["players"]) * BET_AMOUNT
@@ -126,12 +165,16 @@ def handle_claim_bingo(data):
         update_balance(user_id, winner_prize)
         cursor.execute("INSERT INTO admin_earnings (total_pot, commission, winner_prize, winner_id) VALUES (?, ?, ?, ?)", (total_pot, commission, winner_prize, user_id))
         conn.commit()
-        winner_info = get_user(user_id)
-        socketio.emit("game_over", {"winner_name": winner_info[0] if winner_info else "ተጫዋች", "card_num": player["card_num"], "prize": winner_prize})
-        time.sleep(5)
-        reset_game()
+        winner_user = get_user(user_id)
+        game_state["winner_info"] = {
+            "winner_name": winner_user[0] if winner_user else "ተጫዋች",
+            "card_num": player["card_num"],
+            "prize": winner_prize
+        }
+        game_state["status"] = "GAME_OVER"
+        return jsonify({"ok": True, "msg": "እንኳን ደስ አለዎት! አሸንፈዋል!"})
     else:
-        emit("error_msg", {"msg": "❌ ቢንጎ አልሞላም! ቁጥሮችዎን በደንብ ያረጋግጡ።"})
+        return jsonify({"ok": False, "msg": "❌ ቢንጎ አልሞላም! ቁጥሮችዎን በደንብ ያረጋግጡ።"})
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
@@ -143,12 +186,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         [InlineKeyboardButton("💸 ብር አውጣ (Withdraw)", callback_data="withdraw")]
     ]
     await update.message.reply_text(f"ሰላም {user.first_name}! እንኳን ወደ ቢንጎ ጨዋታ በደህና መጡ።\n• መደብ: **{BET_AMOUNT} ብር**\n• አሸናፊው 80% ደራሽ ይወስዳል!", reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
-
-async def profit_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != ADMIN_ID: return
-    cursor.execute("SELECT SUM(commission), COUNT(id) FROM admin_earnings")
-    res = cursor.fetchone()
-    await update.message.reply_text(f"📊 **የአስተዳዳሪ ሪፖርት**\n• የተደረጉ ጨዋታዎች: **{res[1] or 0}**\n• ጠቅላላ ኮሚሽን (20%): **{res[0] or 0.0} ብር**", parse_mode="Markdown")
 
 async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -172,10 +209,9 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         _, target_id, amount = query.data.split("_")
         update_balance(int(target_id), float(amount))
         try:
-         await query.edit_message_caption(caption=f"✅ {amount} ብር ለተጠቃሚ {target_id} ጸድቋል!")
+            await query.edit_message_caption(caption=f"✅ {amount} ብር ለተጠቃሚ {target_id} ጸድቋል!")
         except Exception:
             await query.edit_message_text(text=f"✅ {amount} ብር ለተጠቃሚ {target_id} ጸድቋል!")
-
         await context.bot.send_message(chat_id=int(target_id), text=f"🎉 ያስገቡት **{amount} ብር** ወደ ሂሳብዎ ገብቷል!", parse_mode="Markdown")
 
 async def handle_messages(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -188,29 +224,3 @@ async def handle_messages(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     keyboard = [[InlineKeyboardButton("✅ +50", callback_data=f"approve_{user.id}_50"), InlineKeyboardButton("✅ +100", callback_data=f"approve_{user.id}_100"), InlineKeyboardButton("✅ +200", callback_data=f"approve_{user.id}_200"), InlineKeyboardButton("✅ +500", callback_data=f"approve_{user.id}_500")]]
     if update.message.photo:
-        await context.bot.send_photo(chat_id=ADMIN_ID, photo=update.message.photo[-1].file_id, caption=f"📩 አዲስ ደረሰኝ ከ {user.first_name} (`{user.id}`)", reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
-    elif update.message.text:
-        await context.bot.send_message(chat_id=ADMIN_ID, text=f"📩 የክፍያ መልዕክት ከ {user.first_name} (`{user.id}`):\n{update.message.text}", reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
-    await update.message.reply_text("⏳ ደረሰኝዎ ለአስተዳዳሪ ተልኳል። ሲረጋገጥ ሂሳብዎ ይሞላል።")
-
-import asyncio
-import threading
-
-def run_bot():
-    if not BOT_TOKEN:
-        return
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    application = Application.builder().token(BOT_TOKEN).build()
-    application.add_handler(CommandHandler("start", start))
-    application.add_handler(CallbackQueryHandler(button_handler))
-    application.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, handle_messages))
-    application.run_polling(stop_signals=None)
-
-threading.Thread(target=run_bot, daemon=True).start()
-threading.Thread(target=game_loop, daemon=True).start()
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 5000))
-    socketio.run(app, host="0.0.0.0", port=port)
-
