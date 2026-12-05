@@ -43,31 +43,52 @@
     </div>
 
     <script>
-        const tg = window.Telegram.WebApp;
-        tg.expand();
-        const socket = io();
-        const userId = {{ user_id }};
+        const tg = window.Telegram ? window.Telegram.WebApp : null;
+        if (tg) tg.expand();
 
+        const userId = {{ user_id }};
         const cardList = document.getElementById("cardList");
+
+        // 1. ካርቴላዎቹን መጀመሪያ ስክሪን ላይ መሳል
         for (let i = 1; i <= 50; i++) {
             let btn = document.createElement("button");
             btn.className = "num-btn";
             btn.id = "card_" + i;
             btn.innerText = i;
-            btn.onclick = () => socket.emit("select_card", { user_id: userId, card_num: i });
+            btn.onclick = () => {
+                if (typeof socket !== "undefined") {
+                    socket.emit("select_card", { user_id: userId, card_num: i });
+                } else {
+                    alert("ከሰርቨር ጋር መገናኘት አልተቻለም!");
+                }
+            };
             cardList.appendChild(btn);
         }
 
-        socket.on("error_msg", (data) => tg.showAlert(data.msg));
+        // 2. Socket.IO ግንኙነት
+        const socket = io();
+
+        function showAlert(msg) {
+            if (tg && tg.showAlert) {
+                tg.showAlert(msg);
+            } else {
+                alert(msg);
+            }
+        }
+
+        socket.on("error_msg", (data) => showAlert(data.msg));
+
         socket.on("taken_cards_update", (data) => {
             data.taken.forEach(num => {
                 let btn = document.getElementById("card_" + num);
                 if (btn) btn.classList.add("taken");
             });
         });
+
         socket.on("timer", (data) => {
             document.getElementById("timerText").innerText = `ጨዋታው በ ${data.countdown} ሰከንድ ይጀምራል...`;
         });
+
         socket.on("card_confirmed", (data) => {
             document.getElementById("bal").innerText = data.new_balance;
             document.getElementById("myCardNum").innerText = data.card_num;
@@ -91,16 +112,21 @@
                 }
             }
         });
+
         socket.on("game_started", (data) => { document.getElementById("derash").innerText = data.derash; });
+
         socket.on("number_called", (data) => {
             let n = data.number;
             let letter = n <= 15 ? "B" : n <= 30 ? "I" : n <= 45 ? "N" : n <= 60 ? "G" : "O";
             document.getElementById("currentCall").innerText = letter + "-" + n;
         });
+
         socket.on("game_over", (data) => {
-            tg.showAlert(`🏆 ${data.winner_name} በካርቴላ #${data.card_num} አሸንፏል! ሽልማት: ${data.prize} ብር!`);
+            showAlert(`🏆 ${data.winner_name} በካርቴላ #${data.card_num} አሸንፏል! ሽልማት: ${data.prize} ብር!`);
         });
+
         socket.on("game_reset", () => location.reload());
+
         function claimBingo() { socket.emit("claim_bingo", { user_id: userId }); }
     </script>
 </body>
