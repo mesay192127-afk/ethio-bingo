@@ -173,7 +173,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         update_balance(int(target_id), float(amount))
      try:
          await query.edit_message_caption(caption=f"✅ {amount} ብር ለተጠቃሚ {target_id} ጸድቋል!")
-        except Exception:
+     except Exception:
             await query.edit_message_text(text=f"✅ {amount} ብር ለተጠቃሚ {target_id} ጸድቋል!")
 
         await context.bot.send_message(chat_id=int(target_id), text=f"🎉 ያስገቡት **{amount} ብር** ወደ ሂሳብዎ ገብቷል!", parse_mode="Markdown")
