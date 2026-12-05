@@ -48,7 +48,8 @@ def generate_bingo_card(card_num):
     return grid
 
 def check_bingo_win(grid, called):
-    called_set = set(called +)
+    called_set = set(called)
+    called_set.add(0)
     for i in range(5):
         if all(grid[col][i] in called_set for col in range(5)) or all(grid[i][row] in called_set for row in range(5)):
             return True
