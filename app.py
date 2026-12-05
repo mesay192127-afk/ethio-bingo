@@ -189,5 +189,24 @@ async def handle_messages(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await context.bot.send_message(chat_id=ADMIN_ID, text=f"📩 የክፍያ መልዕክት ከ {user.first_name} (`{user.id}`):\n{update.message.text}", reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
     await update.message.reply_text("⏳ ደረሰኝዎ ለአስተዳዳሪ ተልኳል። ሲረጋገጥ ሂሳብዎ ይሞላል።")
 
+import asyncio
+import threading
+
 def run_bot():
-    if not BOT_TOKEN: return
+    if not BOT_TOKEN:
+        return
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    application = Application.builder().token(BOT_TOKEN).build()
+    application.add_handler(CommandHandler("start", start))
+    application.add_handler(CallbackQueryHandler(button_handler))
+    application.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, handle_messages))
+    application.run_polling(stop_signals=None)
+
+threading.Thread(target=run_bot, daemon=True).start()
+threading.Thread(target=game_loop, daemon=True).start()
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5000))
+    socketio.run(app, host="0.0.0.0", port=port)
+
