@@ -205,7 +205,8 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data["awaiting_withdraw"] = True
             await query.message.reply_text(f"💸 ቀሪ ሂሳብዎ **{bal} ብር** ነው።\nማውጣት የሚፈልጉትን **የብር መጠን**፣ **ስምዎን** እና **የቴሌብር/CBE አካውንትዎን** ይጻፉ።", parse_mode="Markdown")
     elif query.data.startswith("approve_"):
-        if user_id != ADMIN_ID: return
+        if user_id != ADMIN_ID:
+            return
         _, target_id, amount = query.data.split("_")
         update_balance(int(target_id), float(amount))
         try:
