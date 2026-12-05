@@ -36,14 +36,7 @@ def update_balance(user_id, amount):
 
 app = Flask(__name__)
 
-game_state = {
-    "status": "WAITING",
-    "players": {},
-    "taken_cards": {},
-    "called_numbers": [],
-    "countdown": 20,
-    "winner_info": None
-}
+game_state = {"status": "WAITING", "players": {}, "taken_cards": {}, "called_numbers": [], "countdown": 20, "winner_info": None}
 
 def generate_bingo_card(card_num):
     random.seed(card_num)
@@ -57,21 +50,12 @@ def check_bingo_win(grid, called):
     called_set = set(called)
     called_set.add(0)
     for i in range(5):
-        if all(grid[col][i] in called_set for col in range(5)) or all(grid[i][row] in called_set for row in range(5)):
-            return True
-    if all(grid[i][i] in called_set for i in range(5)) or all(grid[i][4 - i] in called_set for i in range(5)):
-        return True
+        if all(grid[col][i] in called_set for col in range(5)) or all(grid[i][row] in called_set for row in range(5)): return True
+    if all(grid[i][i] in called_set for i in range(5)) or all(grid[i][4 - i] in called_set for i in range(5)): return True
     return False
 
 def reset_game():
-    game_state.update({
-        "status": "WAITING",
-        "players": {},
-        "taken_cards": {},
-        "called_numbers": [],
-        "countdown": 20,
-        "winner_info": None
-    })
+    game_state.update({"status": "WAITING", "players": {}, "taken_cards": {}, "called_numbers": [], "countdown": 20, "winner_info": None})
 
 def game_loop():
     while True:
@@ -110,53 +94,29 @@ def api_state():
     total_pot = len(game_state["players"]) * BET_AMOUNT
     derash = total_pot * (1 - COMMISSION_RATE)
     my_player = game_state["players"].get(user_id)
-    return jsonify({
-        "status": game_state["status"],
-        "countdown": game_state["countdown"],
-        "taken_cards": list(game_state["taken_cards"].keys()),
-        "called_numbers": game_state["called_numbers"],
-        "derash": derash,
-        "balance": user[1] if user else 0.0,
-        "my_card": my_player,
-        "winner_info": game_state["winner_info"]
-    })
+    return jsonify({"status": game_state["status"], "countdown": game_state["countdown"], "taken_cards": list(game_state["taken_cards"].keys()), "called_numbers": game_state["called_numbers"], "derash": derash, "balance": user[1] if user else 0.0, "my_card": my_player, "winner_info": game_state["winner_info"]})
 
 @app.route("/api/select_card", methods=["POST"])
 def api_select_card():
     data = request.json
     user_id = int(data.get("user_id", 0))
     card_num = int(data.get("card_num", 0))
-
-    if game_state["status"] != "WAITING":
-        return jsonify({"ok": False, "msg": "ጨዋታ ተጀምሯል! ቀጣይ ዙር ይጠብቁ።"})
-    if card_num in game_state["taken_cards"]:
-        return jsonify({"ok": False, "msg": "ይህ ካርቴላ ተይዟል! ሌላ ይምረጡ።"})
-    if user_id in game_state["players"]:
-        return jsonify({"ok": False, "msg": "ቀድመው ካርቴላ መርጠዋል!"})
-
+    if game_state["status"] != "WAITING": return jsonify({"ok": False, "msg": "ጨዋታ ተጀምሯል! ቀጣይ ዙር ይጠብቁ።"})
+    if card_num in game_state["taken_cards"]: return jsonify({"ok": False, "msg": "ይህ ካርቴላ ተይዟል! ሌላ ይምረጡ።"})
+    if user_id in game_state["players"]: return jsonify({"ok": False, "msg": "ቀድመው ካርቴላ መርጠዋል!"})
     user = get_user(user_id)
-    if not user or user[1] < BET_AMOUNT:
-        return jsonify({"ok": False, "msg": "በቂ ቀሪ ሂሳብ የለዎትም! እባክዎ ቦቱ ላይ Deposit ያድርጉ።"})
-
+    if not user or user[1] < BET_AMOUNT: return jsonify({"ok": False, "msg": "በቂ ቀሪ ሂሳብ የለዎትም! እባክዎ ቦቱ ላይ Deposit ያድርጉ።"})
     update_balance(user_id, -BET_AMOUNT)
     grid = generate_bingo_card(card_num)
     game_state["players"][user_id] = {"card_num": card_num, "grid": grid}
     game_state["taken_cards"][card_num] = user_id
-
-    return jsonify({
-        "ok": True,
-        "card_num": card_num,
-        "grid": grid,
-        "new_balance": user[1] - BET_AMOUNT
-    })
+    return jsonify({"ok": True, "card_num": card_num, "grid": grid, "new_balance": user[1] - BET_AMOUNT})
 
 @app.route("/api/claim_bingo", methods=["POST"])
 def api_claim_bingo():
     data = request.json
     user_id = int(data.get("user_id", 0))
-    if game_state["status"] != "PLAYING" or user_id not in game_state["players"]:
-        return jsonify({"ok": False, "msg": "ጨዋታው ገና አልተጀመረም ወይም ካርቴላ አልመረጡም!"})
-
+    if game_state["status"] != "PLAYING" or user_id not in game_state["players"]: return jsonify({"ok": False, "msg": "ጨዋታው ገና አልተጀመረም ወይም ካርቴላ አልመረጡም!"})
     player = game_state["players"][user_id]
     if check_bingo_win(player["grid"], game_state["called_numbers"]):
         total_pot = len(game_state["players"]) * BET_AMOUNT
@@ -166,11 +126,7 @@ def api_claim_bingo():
         cursor.execute("INSERT INTO admin_earnings (total_pot, commission, winner_prize, winner_id) VALUES (?, ?, ?, ?)", (total_pot, commission, winner_prize, user_id))
         conn.commit()
         winner_user = get_user(user_id)
-        game_state["winner_info"] = {
-            "winner_name": winner_user[0] if winner_user else "ተጫዋች",
-            "card_num": player["card_num"],
-            "prize": winner_prize
-        }
+        game_state["winner_info"] = {"winner_name": winner_user[0] if winner_user else "ተጫዋች", "card_num": player["card_num"], "prize": winner_prize}
         game_state["status"] = "GAME_OVER"
         return jsonify({"ok": True, "msg": "እንኳን ደስ አለዎት! አሸንፈዋል!"})
     else:
@@ -205,14 +161,11 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data["awaiting_withdraw"] = True
             await query.message.reply_text(f"💸 ቀሪ ሂሳብዎ **{bal} ብር** ነው።\nማውጣት የሚፈልጉትን **የብር መጠን**፣ **ስምዎን** እና **የቴሌብር/CBE አካውንትዎን** ይጻፉ።", parse_mode="Markdown")
     elif query.data.startswith("approve_"):
-        if user_id != ADMIN_ID:
-            return
+        if user_id != ADMIN_ID: return
         _, target_id, amount = query.data.split("_")
         update_balance(int(target_id), float(amount))
-        try:
-            await query.edit_message_caption(caption=f"✅ {amount} ብር ለተጠቃሚ {target_id} ጸድቋል!")
-        except Exception:
-            await query.edit_message_text(text=f"✅ {amount} ብር ለተጠቃሚ {target_id} ጸድቋል!")
+        try: await query.edit_message_caption(caption=f"✅ {amount} ብር ለተጠቃሚ {target_id} ጸድቋል!")
+        except Exception: await query.edit_message_text(text=f"✅ {amount} ብር ለተጠቃሚ {target_id} ጸድቋል!")
         await context.bot.send_message(chat_id=int(target_id), text=f"🎉 ያስገቡት **{amount} ብር** ወደ ሂሳብዎ ገብቷል!", parse_mode="Markdown")
 
 async def handle_messages(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -224,4 +177,5 @@ async def handle_messages(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return await update.message.reply_text("✅ ጥያቄዎ ለአስተዳዳሪ ተልኳል። በጥቂት ደቂቃዎች ውስጥ ይላክልዎታል።")
 
     keyboard = [[InlineKeyboardButton("✅ +50", callback_data=f"approve_{user.id}_50"), InlineKeyboardButton("✅ +100", callback_data=f"approve_{user.id}_100"), InlineKeyboardButton("✅ +200", callback_data=f"approve_{user.id}_200"), InlineKeyboardButton("✅ +500", callback_data=f"approve_{user.id}_500")]]
-    if update.message.photo:
+    if update.message.photo: await context.bot.send_photo(chat_id=ADMIN_ID, photo=update.message.photo[-1].file_id, caption=f"📩 አዲስ ደረሰኝ ከ {user.first_name} (`{user.id}`)", reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
+    elif update.message.text: await context.bot.send_message(chat_id=ADMIN_ID, text=f"📩 የክፍያ መልዕክት ከ {user.first_name} (`{user.id}`):\n{update.message.text}", reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
